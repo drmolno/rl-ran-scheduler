@@ -5,3 +5,4 @@ torch
 stable-baselines3
 pytest
 scipy
+sb3-contrib

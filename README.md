@@ -67,10 +67,45 @@ index, deadline miss rate and block error rate.
   channel correlation, which is where a learned or model-based (Kalman)
   scheduler could gain.
 
+## First RL result: PPO vs baselines (fresh CQI, load 0.3)
+
+The agent is MaskablePPO (stable-baselines3 / sb3-contrib) with an MLP
+policy, action masking of users with empty buffers, γ = 0.99 and reward
+normalisation, trained for 1M slots per setting. The reward is
+
+    r_t = Σ_{full-buffer i} log(R_i(t+1) / R_i(0)) − c · (packets dropped in slot t)
+
+where `R_i` is the PF moving-average throughput, so the return is the
+time-averaged PF utility of the elastic users minus `c` times the drop rate.
+The exchange rate `c` is a modelling choice, so instead of fixing it we
+sweep it and compare **trade-off curves**. M-LWDF gets the same treatment
+over its own parameter δ.
+
+![Trade-off](figures/tradeoff_load0.3_cqid0.png)
+
+* PPO's curve lies above and to the left of M-LWDF's: at the same deadline
+  miss rate it achieves higher PF utility (throughput *and* fairness among
+  the full-buffer users), and it has a higher return than PF and M-LWDF
+  at every `c` tested.
+* At the largest penalty (`c = 50`) it trades away fairness among the
+  downloaders (Jain 0.63).
+* **Caveats:** one scenario, one training seed per point, 5 evaluation
+  seeds; the heuristics' other knobs (e.g. the PF averaging window) are
+  not tuned. *Why* PPO wins is not established yet. A plausible hypothesis is
+  that it waits for good channel states within a packet's deadline slack,
+  using the fading correlation, where M-LWDF serves by urgency.
+
+Design note: a first reward used the per-slot *increment* of the utility,
+which telescopes over an episode, so only the final throughput state
+counted while drops counted in every slot. PPO trained on it lost to the
+baselines on its own objective. See the docstring in `env.py`.
+
 ## Roadmap
 
 - [x] Environment, four baselines, load and CQI-delay sweeps
-- [ ] PPO (stable-baselines3) agent vs baselines
+- [x] PPO (stable-baselines3) agent vs baselines, drop-penalty sweep
+- [ ] Explain the PPO gain: inspect decisions (does it wait for channel peaks within the deadline?)
+- [ ] PPO with delayed CQI and other loads; multiple training seeds
 - [ ] Kalman channel predictor + PF as a model-based baseline for delayed CQI
 - [ ] Per-user speeds (mixed pedestrians and vehicles): CQI goes stale at a
       different rate per user, which a learned or predictive scheduler can exploit
@@ -90,6 +125,8 @@ pip install -e .
 
 pytest                          # tests
 python scripts/baselines_sweep.py --seeds 5
+python scripts/train_ppo.py --drop-penalty 5 --timesteps 1000000   # ~10 min on CPU
+python scripts/tradeoff_plot.py
 ```
 
 ## Layout

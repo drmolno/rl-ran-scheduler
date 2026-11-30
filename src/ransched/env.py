@@ -15,17 +15,23 @@ Order of events within step(t):
 
 Reward (per slot)
 -----------------
-    r_t = (1/eps) * sum_{i in full-buffer} [log R_i(t+1) - log R_i(t)]
+    r_t = sum_{i in full-buffer} log( R_i(t+1) / R_i(0) )
           - drop_penalty * (# deadline packets dropped in this slot)
 
-The first term telescopes: summed over an episode it equals
-(1/eps) * [sum_i log R_i(T) - sum_i log R_i(0)], i.e. the proportional-fair
-utility of the full-buffer users. For one step it is approximately
-r_k/R_k - N_fb, the same quantity the PF rule maximises greedily, so a
-myopic agent would rediscover PF on the full-buffer users. The second term is
-the price of a deadline miss; the deadline users carry no utility of their
-own, they only have to be served on time. drop_penalty sets the exchange
-rate between the two and is a modelling choice.
+The return divided by the episode length is the time-averaged proportional-
+fair utility of the full-buffer (elastic) users minus drop_penalty times the
+drop rate of the deadline (inelastic) users. The deadline users carry no
+throughput utility of their own: they only have to be served on time.
+drop_penalty is the exchange rate between the two terms and a modelling
+choice; we sweep it to trace a throughput/miss trade-off curve.
+Dividing by R_i(0) (a fair share at mean SNR) only shifts the reward by a
+constant, which keeps values near 0 and does not change the optimal policy.
+
+Design note: a first version rewarded the *increment*
+(1/eps) * [log R_i(t+1) - log R_i(t)]. That telescopes: summed over an
+episode only log R_i(T) - log R_i(0) survives, so throughput mattered only
+at the end of the episode while drops counted in every slot, and the large
+per-step increments were noise that hid the delayed drop signal.
 """
 
 from __future__ import annotations
@@ -70,7 +76,7 @@ class CellConfig:
     pf_window: float = 100.0
 
     # Reward / episode
-    drop_penalty: float = 2.0
+    drop_penalty: float = 5.0
     episode_len: int = 2000
 
     @property
@@ -127,6 +133,7 @@ class SchedulerEnv(gym.Env):
         # Initialise R_i at a fair share of the rate at mean SNR, so log R is finite.
         mean_rate = spectral_efficiency(self.channel.mean_snr, c.max_se) * c.bits_per_se
         self.R = np.maximum(mean_rate / c.n_users, 1.0)
+        self.R0 = self.R.copy()
         self.olla_db = np.zeros(c.n_users)
         self.t = 0
         for b in self.buffers:
@@ -153,7 +160,6 @@ class SchedulerEnv(gym.Env):
             self.olla_db[k] = min(self.olla_db[k], 0.0)
 
         # 3. PF averages.
-        R_old = self.R
         self.R = (1.0 - self.eps) * self.R + self.eps * delivered
         self.R = np.maximum(self.R, 1e-3)  # keep log finite for long-idle users
 
@@ -168,7 +174,7 @@ class SchedulerEnv(gym.Env):
             arrived[i], dropped[i] = b.arrived, b.dropped
 
         # 5. Reward.
-        utility = np.sum(np.log(self.R[self.fb_mask]) - np.log(R_old[self.fb_mask])) / self.eps
+        utility = np.sum(np.log(self.R[self.fb_mask] / self.R0[self.fb_mask]))
         reward = float(utility - c.drop_penalty * dropped.sum())
 
         truncated = self.t >= c.episode_len
@@ -181,6 +187,13 @@ class SchedulerEnv(gym.Env):
             "tx_failed": bool(had_data and not tx_ok),
         }
         return self._obs(), reward, False, truncated, info
+
+    def action_masks(self) -> np.ndarray:
+        """Valid actions: users with data (used by MaskablePPO). Scheduling an
+        empty buffer wastes the slot; the heuristics never do it, so the agent
+        should not have to learn it either. If nobody has data, all are valid."""
+        m = np.array([b.has_data() for b in self.buffers])
+        return m if m.any() else np.ones_like(m)
 
     # ------------------------------------------------------------- observables
     def _link_rate(self) -> np.ndarray:
