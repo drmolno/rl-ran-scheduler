@@ -1,0 +1,17 @@
+# Private notes
+CLAUDE.md
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Outputs
+runs/
+logs/
+*.zip
