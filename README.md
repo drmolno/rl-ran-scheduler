@@ -465,3 +465,7 @@ tests/            sanity tests (channel statistics, buffers, env, OLLA)
 | **TTI** | Transmission time interval: one scheduling period, 1 ms here |
 | **URLLC** | Ultra-reliable low-latency communication: the 5G service class with tight deadlines |
 | **VoIP / XR** | Voice over IP / extended reality: examples of delay-sensitive traffic |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
