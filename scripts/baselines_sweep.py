@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 import numpy as np
 
 from ransched.env import CellConfig
@@ -39,15 +40,20 @@ def sweep(base: CellConfig, param: str, values, seeds) -> dict:
     return res
 
 
-def plot(res: dict, values, xlabel: str, title: str, path: Path):
-    fig, axes = plt.subplots(1, len(METRICS), figsize=(18, 4))
-    for ax, (k, label) in zip(axes, METRICS):
+def plot(res: dict, values, xlabel: str, title: str, path: Path, metrics=METRICS):
+    fig, axes = plt.subplots(1, len(metrics), figsize=(4.5 * len(metrics), 4))
+    for ax, (k, label) in zip(axes, metrics):
         for name, r in res.items():
             ax.errorbar(values, r[k], yerr=r[k + "_se"], marker="o", ms=4, capsize=2, label=name)
         ax.set_xlabel(xlabel)
         ax.set_ylabel(label)
         ax.grid(alpha=0.3)
-    axes[2].set_yscale("symlog", linthresh=1e-3)
+    for ax, (k, _) in zip(axes, metrics):
+        if k == "miss_rate":
+            ax.set_yscale("symlog", linthresh=1e-3)
+            ax.set_yticks([0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0])
+            ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%g"))
+            ax.yaxis.set_minor_locator(mticker.NullLocator())
     axes[0].legend()
     fig.suptitle(title)
     fig.tight_layout()
@@ -68,7 +74,9 @@ def main():
     res = sweep(base, "arrival_rate", loads, seeds)
     plot(res, loads, "Arrival rate per deadline user [packets/slot]",
          f"Load sweep ({base.speed_kmh:.0f} km/h, fresh CQI, deadline {base.deadline} slots)",
-         FIG_DIR / "baselines_load.png")
+         FIG_DIR / "baselines_load.png",
+         # With fresh CQI no block can fail, so the BLER panel would be all zeros.
+         metrics=[m for m in METRICS if m[0] != "tx_fail_rate"])
 
     delays = [0, 1, 2, 4, 8]
     res = sweep(base, "cqi_delay", delays, seeds)

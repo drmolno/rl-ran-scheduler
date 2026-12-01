@@ -29,3 +29,28 @@ def test_cqi_delay():
         ch.step()
     snrs.append(ch.snr.copy())
     np.testing.assert_allclose(ch.reported_snr, snrs[-3])
+
+
+def test_packet_fits_in_one_slot_probability():
+    """README claim: P(a 2000-bit packet does not fit in one slot) is about
+    0.6% / 6% / 47% for the deadline users at 17 / 7 / -3 dB mean SNR.
+    Rayleigh: |h|^2 ~ Exp(1), so P = 1 - exp(-snr_min / mean_snr)."""
+    from ransched.channel import spectral_efficiency
+    from ransched.env import CellConfig
+
+    cfg = CellConfig()
+    mean_db = np.array([17.0, 7.0, -3.0])
+    ch = FadingChannel(mean_db, doppler_hz(cfg.speed_kmh), rng=np.random.default_rng(0))
+    n_slots = 100_000
+    too_small = np.zeros(3)
+    for _ in range(n_slots):
+        cap = spectral_efficiency(ch.snr, cfg.max_se) * cfg.bits_per_se
+        too_small += cap < cfg.packet_bits
+        ch.step()
+    measured = too_small / n_slots
+
+    snr_min = 2 ** (cfg.packet_bits / cfg.bits_per_se) - 1          # ~0.32 (-5 dB)
+    predicted = 1 - np.exp(-snr_min / 10 ** (mean_db / 10))
+    print("measured", measured.round(4), "predicted", predicted.round(4))
+    np.testing.assert_allclose(measured, predicted, atol=0.01)
+    np.testing.assert_allclose(predicted, [0.006, 0.062, 0.47], atol=0.005)
